@@ -67,10 +67,12 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
+import coil.request.ImageRequest
 import com.docuscan.pro.data.db.DocumentEntity
 import com.docuscan.pro.data.db.FolderEntity
 import com.docuscan.pro.ui.viewmodel.MainViewModel
@@ -475,9 +477,17 @@ private fun DocumentListCard(
                     .background(MaterialTheme.colorScheme.surfaceVariant),
                 contentAlignment = Alignment.Center
             ) {
-                if (doc.coverPath != null && File(doc.coverPath).exists()) {
+                val coverFile = remember(doc.coverPath, doc.updatedAt) { doc.coverPath?.let { File(it) } }
+                if (coverFile != null && coverFile.exists()) {
+                    val ctx = LocalContext.current
+                    val key = "${coverFile.absolutePath}_${coverFile.lastModified()}_thumb"
                     AsyncImage(
-                        model = File(doc.coverPath),
+                        model = ImageRequest.Builder(ctx)
+                            .data(coverFile)
+                            .size(220, 300)
+                            .memoryCacheKey(key)
+                            .diskCacheKey(key)
+                            .build(),
                         contentDescription = null,
                         contentScale = ContentScale.Crop,
                         modifier = Modifier.fillMaxSize()
@@ -570,9 +580,17 @@ private fun DocumentGridCard(
                     .aspectRatio(0.8f)
                     .background(MaterialTheme.colorScheme.surfaceVariant)
             ) {
-                if (doc.coverPath != null && File(doc.coverPath).exists()) {
+                val coverFile = remember(doc.coverPath, doc.updatedAt) { doc.coverPath?.let { File(it) } }
+                if (coverFile != null && coverFile.exists()) {
+                    val ctx = LocalContext.current
+                    val key = "${coverFile.absolutePath}_${coverFile.lastModified()}_grid"
                     AsyncImage(
-                        model = File(doc.coverPath),
+                        model = ImageRequest.Builder(ctx)
+                            .data(coverFile)
+                            .size(400, 520)
+                            .memoryCacheKey(key)
+                            .diskCacheKey(key)
+                            .build(),
                         contentDescription = null,
                         contentScale = ContentScale.Crop,
                         modifier = Modifier.fillMaxSize()

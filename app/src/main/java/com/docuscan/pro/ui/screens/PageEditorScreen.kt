@@ -27,6 +27,7 @@ import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Crop
 import androidx.compose.material.icons.filled.DoneAll
 import androidx.compose.material.icons.filled.Filter
+import androidx.compose.material.icons.filled.Straighten
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
@@ -44,6 +45,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -68,6 +70,7 @@ import com.docuscan.pro.engine.FilterEngine
 import com.docuscan.pro.engine.ScanFilter
 import com.docuscan.pro.ui.viewmodel.MainViewModel
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import kotlin.math.hypot
 
@@ -87,6 +90,7 @@ fun PageEditorScreen(
     var contrast by remember { mutableFloatStateOf(1f) }
     var saturation by remember { mutableFloatStateOf(1f) }
     var rotation by remember { mutableIntStateOf(0) }
+    var autoDeskew by remember { mutableStateOf(false) }
     var selectedTab by remember { mutableIntStateOf(0) } // 0 = Filter, 1 = Adjust, 2 = Crop
 
     // Normalized 4 corners for manual perspective crop
@@ -107,22 +111,32 @@ fun PageEditorScreen(
             saturation = loaded.saturation
             rotation = loaded.rotationDegrees
             basePreviewBitmap = withContext(Dispatchers.IO) {
-                viewModel.storage.decodeBitmapFromFile(loaded.originalImagePath, 1080)
+                // Lightweight 640px preview for silky-smooth real-time editing
+                viewModel.storage.decodeBitmapFromFile(loaded.originalImagePath, 640)
             }
         }
     }
 
-    LaunchedEffect(basePreviewBitmap, selectedFilter, brightness, contrast, saturation, rotation) {
+    LaunchedEffect(basePreviewBitmap, selectedFilter, brightness, contrast, saturation, rotation, autoDeskew) {
         val src = basePreviewBitmap ?: return@LaunchedEffect
-        renderedPreview = withContext(Dispatchers.Default) {
+        delay(55) // Debounce rapid slider drags so UI stays 60fps
+        val next = withContext(Dispatchers.Default) {
             FilterEngine.applyFilterAndAdjustments(
                 source = src,
                 filter = selectedFilter,
                 brightness = brightness,
                 contrast = contrast,
                 saturation = saturation,
-                rotationDegrees = rotation
+                rotationDegrees = rotation,
+                autoDeskew = autoDeskew
             )
+        }
+        renderedPreview = next
+    }
+
+    DisposableEffect(Unit) {
+        onDispose {
+            basePreviewBitmap?.recycle()
         }
     }
 
@@ -150,6 +164,7 @@ fun PageEditorScreen(
                                         contrast = contrast,
                                         saturation = saturation,
                                         rotationDegrees = rotation,
+                                        autoDeskew = autoDeskew,
                                         applyToAllPages = true,
                                         onDone = onBack
                                     )
@@ -168,6 +183,7 @@ fun PageEditorScreen(
                                         contrast = contrast,
                                         saturation = saturation,
                                         rotationDegrees = rotation,
+                                        autoDeskew = autoDeskew,
                                         applyToAllPages = false,
                                         onDone = onBack
                                     )
@@ -320,16 +336,32 @@ fun PageEditorScreen(
 
                     when (selectedTab) {
                         0 -> {
-                            LazyRow(
-                                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 18.dp),
-                                horizontalArrangement = Arrangement.spacedBy(10.dp)
-                            ) {
-                                items(ScanFilter.entries) { filter ->
+                            Column(modifier = Modifier.fillMaxWidth()) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 16.dp, vertical = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
                                     FilterChip(
-                                        selected = selectedFilter == filter,
-                                        onClick = { selectedFilter = filter },
-                                        label = { Text(filter.label) }
+                                        selected = autoDeskew || selectedFilter == ScanFilter.HD_PRINT,
+                                        onClick = { autoDeskew = !autoDeskew },
+                                        leadingIcon = { Icon(Icons.Default.Straighten, contentDescription = null) },
+                                        label = { Text("Auto-Luruskan Teks (Deskew)") }
                                     )
+                                }
+                                LazyRow(
+                                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    items(ScanFilter.entries) { filter ->
+                                        FilterChip(
+                                            selected = selectedFilter == filter,
+                                            onClick = { selectedFilter = filter },
+                                            label = { Text(filter.label) }
+                                        )
+                                    }
                                 }
                             }
                         }

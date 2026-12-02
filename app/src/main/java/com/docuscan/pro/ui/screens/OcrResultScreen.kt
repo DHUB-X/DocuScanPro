@@ -15,6 +15,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Description
+import androidx.compose.material.icons.filled.PictureAsPdf
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.TableChart
@@ -122,38 +123,52 @@ fun OcrResultScreen(
         },
         bottomBar = {
             Surface(tonalElevation = 4.dp) {
-                Row(
+                Column(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(10.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    OutlinedButton(
-                        onClick = { viewModel.exportTextToTxt(docTitle, extractedText) },
-                        enabled = extractedText.isNotBlank(),
-                        modifier = Modifier.weight(0.9f)
-                    ) {
-                        Icon(Icons.Default.TextSnippet, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(4.dp))
-                        Text(".TXT", maxLines = 1)
-                    }
-                    OutlinedButton(
-                        onClick = { viewModel.exportTextToXlsx(docTitle, extractedText) },
-                        enabled = extractedText.isNotBlank(),
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        Icon(Icons.Default.TableChart, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(4.dp))
-                        Text("Excel", maxLines = 1)
-                    }
                     Button(
-                        onClick = { viewModel.exportTextToDocx(docTitle, extractedText) },
+                        onClick = { viewModel.exportCleanVectorPdf(docTitle, extractedText) },
                         enabled = extractedText.isNotBlank(),
-                        modifier = Modifier.weight(1.1f)
+                        modifier = Modifier.fillMaxWidth()
                     ) {
-                        Icon(Icons.Default.Description, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(4.dp))
-                        Text("Word", maxLines = 1)
+                        Icon(Icons.Default.PictureAsPdf, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Buat PDF Teks Rapi (Cetak Ulang Vector)")
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        OutlinedButton(
+                            onClick = { viewModel.exportTextToTxt(docTitle, extractedText) },
+                            enabled = extractedText.isNotBlank(),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Icon(Icons.Default.TextSnippet, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text(".TXT", maxLines = 1)
+                        }
+                        OutlinedButton(
+                            onClick = { viewModel.exportTextToXlsx(docTitle, extractedText) },
+                            enabled = extractedText.isNotBlank(),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Icon(Icons.Default.TableChart, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("Excel", maxLines = 1)
+                        }
+                        OutlinedButton(
+                            onClick = { viewModel.exportTextToDocx(docTitle, extractedText) },
+                            enabled = extractedText.isNotBlank(),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Icon(Icons.Default.Description, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("Word", maxLines = 1)
+                        }
                     }
                 }
             }

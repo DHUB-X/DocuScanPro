@@ -73,7 +73,7 @@ class FileStorageManager(private val context: Context) {
             tempFile
         }
 
-    fun decodeNormalizedBitmapFromUri(uri: Uri, maxDim: Int = 2400): Bitmap? {
+    fun decodeNormalizedBitmapFromUri(uri: Uri, maxDim: Int = 1680): Bitmap? {
         val boundsOpts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         context.contentResolver.openInputStream(uri)?.use {
             BitmapFactory.decodeStream(it, null, boundsOpts)
@@ -99,7 +99,7 @@ class FileStorageManager(private val context: Context) {
         return rotateForExif(raw, orientation)
     }
 
-    fun decodeBitmapFromFile(path: String, maxDim: Int = 2400): Bitmap? {
+    fun decodeBitmapFromFile(path: String, maxDim: Int = 1680): Bitmap? {
         val file = File(path)
         if (!file.exists()) return null
         val boundsOpts = BitmapFactory.Options().apply { inJustDecodeBounds = true }

@@ -243,6 +243,96 @@ object PdfEngine {
         }
     }
 
+    suspend fun createCleanVectorTextPdf(
+        title: String,
+        rawText: String,
+        outputFile: File
+    ): File = withContext(Dispatchers.IO) {
+        outputFile.parentFile?.mkdirs()
+        val font = PDType1Font.HELVETICA
+        val boldFont = PDType1Font.HELVETICA_BOLD
+        val fontSize = 11f
+        val lineHeight = 16f
+        val margin = 52f
+        val pageWidth = PDRectangle.A4.width
+        val pageHeight = PDRectangle.A4.height
+        val maxTextWidth = pageWidth - margin * 2
+
+        fun sanitize(s: String): String =
+            s.replace(Regex("[^\\x20-\\x7E]"), " ").replace(Regex("\\s+"), " ").trim()
+
+        fun wrapLine(text: String): List<String> {
+            val clean = sanitize(text)
+            if (clean.isEmpty()) return listOf("")
+            val words = clean.split(" ")
+            val lines = mutableListOf<String>()
+            var current = StringBuilder()
+            for (word in words) {
+                val candidate = if (current.isEmpty()) word else "$current $word"
+                val w = font.getStringWidth(candidate) / 1000f * fontSize
+                if (w > maxTextWidth && current.isNotEmpty()) {
+                    lines.add(current.toString())
+                    current = StringBuilder(word)
+                } else {
+                    current = StringBuilder(candidate)
+                }
+            }
+            if (current.isNotEmpty()) lines.add(current.toString())
+            return lines
+        }
+
+        val allLines = mutableListOf<String>()
+        rawText.split("\n").forEach { rawLine ->
+            if (rawLine.trim() == "--- Halaman Berikutnya ---") {
+                allLines.add("")
+            } else {
+                allLines.addAll(wrapLine(rawLine))
+            }
+        }
+
+        PDDocument().use { doc ->
+            var page = PDPage(PDRectangle.A4)
+            doc.addPage(page)
+            var cs = PDPageContentStream(doc, page)
+            var y = pageHeight - margin
+
+            // Title
+            val cleanTitle = sanitize(title).ifBlank { "Dokumen DocuScan" }
+            cs.beginText()
+            cs.setFont(boldFont, 15f)
+            cs.setNonStrokingColor(15, 23, 42)
+            cs.newLineAtOffset(margin, y)
+            cs.showText(cleanTitle.take(70))
+            cs.endText()
+            y -= 28f
+
+            cs.setFont(font, fontSize)
+            cs.setNonStrokingColor(25, 25, 28)
+
+            for (line in allLines) {
+                if (y < margin + lineHeight) {
+                    cs.close()
+                    page = PDPage(PDRectangle.A4)
+                    doc.addPage(page)
+                    cs = PDPageContentStream(doc, page)
+                    y = pageHeight - margin
+                    cs.setFont(font, fontSize)
+                    cs.setNonStrokingColor(25, 25, 28)
+                }
+                if (line.isNotEmpty()) {
+                    cs.beginText()
+                    cs.newLineAtOffset(margin, y)
+                    cs.showText(line)
+                    cs.endText()
+                }
+                y -= lineHeight
+            }
+            cs.close()
+            doc.save(outputFile)
+        }
+        outputFile
+    }
+
     suspend fun extractTextFromPdf(inputFile: File): String = withContext(Dispatchers.IO) {
         PDDocument.load(inputFile).use { doc ->
             PDFTextStripper().getText(doc).trim()

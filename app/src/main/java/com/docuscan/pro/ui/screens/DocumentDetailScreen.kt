@@ -132,18 +132,19 @@ fun DocumentDetailScreen(
                                 onClick = {
                                     viewModel.applyPageEdit(
                                         page = pages.first(),
-                                        filter = ScanFilter.ULTRA_CLEAR,
+                                        filter = ScanFilter.HD_PRINT,
                                         brightness = 0f,
                                         contrast = 1f,
                                         saturation = 1f,
                                         rotationDegrees = pages.first().rotationDegrees,
+                                        autoDeskew = true,
                                         applyToAllPages = true
                                     )
                                 }
                             ) {
                                 Icon(
                                     Icons.Default.AutoAwesome,
-                                    contentDescription = "Jernih Ultra (Semua Halaman)",
+                                    contentDescription = "Teks HD + Luruskan Semua Halaman",
                                     tint = MaterialTheme.colorScheme.primary
                                 )
                             }
@@ -364,6 +365,7 @@ private fun PagePreviewCard(
                 AsyncImage(
                     model = ImageRequest.Builder(context)
                         .data(file)
+                        .size(840, 1120)
                         .memoryCacheKey(cacheKey)
                         .diskCacheKey(cacheKey)
                         .build(),

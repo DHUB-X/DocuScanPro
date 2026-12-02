@@ -179,6 +179,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         contrast: Float,
         saturation: Float,
         rotationDegrees: Int,
+        autoDeskew: Boolean = false,
         applyToAllPages: Boolean = false,
         onDone: () -> Unit = {}
     ) {
@@ -191,7 +192,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
             withContext(Dispatchers.Default) {
                 targets.forEach { target ->
-                    val src = storage.decodeBitmapFromFile(target.originalImagePath, 2400) ?: return@forEach
+                    val src = storage.decodeBitmapFromFile(target.originalImagePath, 1680) ?: return@forEach
                     val rot = if (target.id == page.id) rotationDegrees else target.rotationDegrees
                     val processed = FilterEngine.applyFilterAndAdjustments(
                         source = src,
@@ -199,10 +200,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         brightness = brightness,
                         contrast = contrast,
                         saturation = saturation,
-                        rotationDegrees = rot
+                        rotationDegrees = rot,
+                        autoDeskew = autoDeskew
                     )
                     src.recycle()
-                    storage.saveBitmapToFile(processed, File(target.processedImagePath), Bitmap.CompressFormat.JPEG, 92)
+                    storage.saveBitmapToFile(processed, File(target.processedImagePath), Bitmap.CompressFormat.JPEG, 90)
                     processed.recycle()
 
                     repo.updatePage(
@@ -359,6 +361,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             splitBitmaps.forEach { it.recycle() }
             _messages.emit("Mode Buku selesai (${splitBitmaps.size} halaman dengan Jernih Ultra)")
             onCreated(docId)
+        }
+    }
+
+    fun exportCleanVectorPdf(title: String, text: String) {
+        runBusy("Membuat PDF Teks Rapi (Vector)...") {
+            val outFile = storage.createExportFile("${title}_Rapi", "pdf")
+            PdfEngine.createCleanVectorTextPdf(title, text, outFile)
+            val kb = (outFile.length() / 1024).coerceAtLeast(1)
+            _messages.emit("PDF Teks Rapi berhasil dibuat (${kb} KB)")
+            storage.shareFile(outFile, "application/pdf", "Bagikan PDF Teks Rapi")
         }
     }
 
