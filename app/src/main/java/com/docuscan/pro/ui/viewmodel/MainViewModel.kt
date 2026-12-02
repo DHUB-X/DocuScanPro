@@ -22,7 +22,9 @@ import com.docuscan.pro.engine.FilterEngine
 import com.docuscan.pro.engine.OcrEngine
 import com.docuscan.pro.engine.PdfEngine
 import com.docuscan.pro.engine.PdfExportConfig
+import com.docuscan.pro.engine.QuadCorners
 import com.docuscan.pro.engine.ScanFilter
+import com.docuscan.pro.engine.SmartDeskewEngine
 import com.docuscan.pro.engine.XlsxEngine
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
@@ -104,6 +106,111 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch { _messages.emit(msg) }
     }
 
+    /**
+     * Full post-capture processing pipeline invoked ONLY after the user confirms crop corners:
+     * 1. EXIF-normalized decode + user rotation
+     * 2. Exact 4-corner perspective warp (removes trapezoid/angle distortion)
+     * 3. High-precision ML Kit text-line Auto-Deskew (eliminates remaining text tilt < 0.2°)
+     * 4. Selected filter (Jernih Ultra / Teks HD / Hapus Coretan / Asli)
+     * 5. Optional Book Mode 2-page split
+     */
+    fun processCapturedPhoto(
+        imagePath: String,
+        corners: QuadCorners,
+        rotationDegrees: Int,
+        filter: ScanFilter,
+        autoDeskew: Boolean,
+        targetDocumentId: Long?,
+        bookMode: Boolean,
+        onSaved: (Long) -> Unit
+    ) {
+        runBusy("Meluruskan & menjernihkan dokumen...") {
+            val resultBitmaps = mutableListOf<Pair<Bitmap, Bitmap>>() // (rectifiedOrig, enhanced)
+            withContext(Dispatchers.Default) {
+                var raw = storage.decodeBitmapFromFile(imagePath, 1800)
+                    ?: throw IllegalArgumentException("Gagal membuka hasil foto")
+                if (rotationDegrees % 360 != 0) {
+                    val m = android.graphics.Matrix().apply { postRotate(rotationDegrees.toFloat()) }
+                    val rot = Bitmap.createBitmap(raw, 0, 0, raw.width, raw.height, m, true)
+                    raw.recycle()
+                    raw = rot
+                }
+
+                // 1. Perspective rectification using user-confirmed 4 corners
+                var rectified = FilterEngine.warpPerspective(
+                    source = raw,
+                    topLeft = corners.topLeft,
+                    topRight = corners.topRight,
+                    bottomRight = corners.bottomRight,
+                    bottomLeft = corners.bottomLeft
+                )
+                raw.recycle()
+
+                // 2. High-precision ML Kit Text-Line Auto-Deskew
+                if (autoDeskew || filter == ScanFilter.ULTRA_CLEAR || filter == ScanFilter.HD_PRINT) {
+                    val deskewed = SmartDeskewEngine.deskewBitmapIfNeeded(rectified)
+                    if (deskewed !== rectified) {
+                        rectified.recycle()
+                        rectified = deskewed
+                    }
+                }
+
+                val pagesToEnhance = if (bookMode) {
+                    val halves = FilterEngine.splitBookSpread(rectified, verticalSplit = rectified.height > rectified.width)
+                    rectified.recycle()
+                    halves
+                } else {
+                    listOf(rectified)
+                }
+
+                pagesToEnhance.forEach { origPage ->
+                    val enhanced = FilterEngine.applyFilterAndAdjustments(
+                        source = origPage,
+                        filter = filter,
+                        autoDeskew = false // already precisely deskewed above!
+                    )
+                    resultBitmaps.add(Pair(origPage, enhanced))
+                }
+            }
+
+            // Persist pages into existing or new document
+            val docId = targetDocumentId ?: run {
+                val prefix = if (bookMode) "Buku" else "DocuScan"
+                val title = "$prefix ${SimpleDateFormat("dd MMM HH:mm", Locale.getDefault()).format(Date())}"
+                repo.createDocumentFromBitmaps(emptyList(), title)
+            }
+
+            val dir = storage.getDocumentDir(docId)
+            val existingPages = repo.getDocumentWithPages(docId)?.orderedPages.orEmpty()
+            var nextIdx = existingPages.size
+
+            resultBitmaps.forEach { (origBmp, procBmp) ->
+                val uid = java.util.UUID.randomUUID().toString().take(8)
+                val origFile = storage.saveBitmapToFile(origBmp, File(dir, "orig_$uid.jpg"), Bitmap.CompressFormat.JPEG, 92)
+                val procFile = storage.saveBitmapToFile(procBmp, File(dir, "proc_$uid.jpg"), Bitmap.CompressFormat.JPEG, 90)
+                origBmp.recycle()
+                procBmp.recycle()
+
+                val page = PageEntity(
+                    documentId = docId,
+                    pageIndex = nextIdx++,
+                    originalImagePath = origFile.absolutePath,
+                    processedImagePath = procFile.absolutePath,
+                    filterType = filter.name
+                )
+                // Insert via DAO helper on repository
+                repo.insertDirectPage(page)
+            }
+            repo.syncDocumentMetadata(docId)
+
+            // Clean temporary camera capture file
+            runCatching { File(imagePath).delete() }
+
+            _messages.emit("Halaman diluruskan & disimpan (${filter.label})")
+            onSaved(docId)
+        }
+    }
+
     fun createDocumentFromUris(
         uris: List<Uri>,
         title: String? = null,
@@ -120,8 +227,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 val pages = repo.getDocumentWithPages(id)?.orderedPages.orEmpty()
                 withContext(Dispatchers.Default) {
                     pages.forEach { p ->
-                        val src = storage.decodeBitmapFromFile(p.originalImagePath, 1680) ?: return@forEach
-                        val processed = FilterEngine.applyFilterAndAdjustments(src, defaultFilter)
+                        var src = storage.decodeBitmapFromFile(p.originalImagePath, 1680) ?: return@forEach
+                        if (defaultFilter == ScanFilter.ULTRA_CLEAR || defaultFilter == ScanFilter.HD_PRINT) {
+                            val deskewed = SmartDeskewEngine.deskewBitmapIfNeeded(src)
+                            if (deskewed !== src) {
+                                src.recycle()
+                                src = deskewed
+                            }
+                        }
+                        val processed = FilterEngine.applyFilterAndAdjustments(src, defaultFilter, autoDeskew = false)
                         src.recycle()
                         storage.saveBitmapToFile(processed, File(p.processedImagePath), Bitmap.CompressFormat.JPEG, 90)
                         processed.recycle()
@@ -208,16 +322,29 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
             withContext(Dispatchers.Default) {
                 targets.forEach { target ->
-                    val src = storage.decodeBitmapFromFile(target.originalImagePath, 1680) ?: return@forEach
+                    var src = storage.decodeBitmapFromFile(target.originalImagePath, 1680) ?: return@forEach
                     val rot = if (target.id == page.id) rotationDegrees else target.rotationDegrees
+                    if (rot % 360 != 0) {
+                        val m = android.graphics.Matrix().apply { postRotate(rot.toFloat()) }
+                        val rotated = Bitmap.createBitmap(src, 0, 0, src.width, src.height, m, true)
+                        src.recycle()
+                        src = rotated
+                    }
+                    if (autoDeskew || filter == ScanFilter.ULTRA_CLEAR || filter == ScanFilter.HD_PRINT) {
+                        val deskewed = SmartDeskewEngine.deskewBitmapIfNeeded(src)
+                        if (deskewed !== src) {
+                            src.recycle()
+                            src = deskewed
+                        }
+                    }
                     val processed = FilterEngine.applyFilterAndAdjustments(
                         source = src,
                         filter = filter,
                         brightness = brightness,
                         contrast = contrast,
                         saturation = saturation,
-                        rotationDegrees = rot,
-                        autoDeskew = autoDeskew
+                        rotationDegrees = 0,
+                        autoDeskew = false
                     )
                     src.recycle()
                     storage.saveBitmapToFile(processed, File(target.processedImagePath), Bitmap.CompressFormat.JPEG, 90)

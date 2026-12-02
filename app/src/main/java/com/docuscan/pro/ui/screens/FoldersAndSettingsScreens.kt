@@ -332,7 +332,7 @@ fun SettingsScreen(viewModel: MainViewModel) {
             ) {
                 Text("Pengaturan", style = MaterialTheme.typography.titleLarge)
                 Text(
-                    "DocuScan Pro v1.2.0 — 100% Lokal, Tanpa Iklan, Tanpa Langganan",
+                    "DocuScan Pro v1.3.0 — 100% Lokal, Tanpa Iklan, Tanpa Langganan",
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )

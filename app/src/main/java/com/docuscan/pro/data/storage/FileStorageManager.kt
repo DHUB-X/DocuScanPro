@@ -113,7 +113,14 @@ class FileStorageManager(private val context: Context) {
             inSampleSize = sampleSize
             inPreferredConfig = Bitmap.Config.ARGB_8888
         }
-        return BitmapFactory.decodeFile(path, decodeOpts)
+        val raw = BitmapFactory.decodeFile(path, decodeOpts) ?: return null
+        val orientation = runCatching {
+            ExifInterface(path).getAttributeInt(
+                ExifInterface.TAG_ORIENTATION,
+                ExifInterface.ORIENTATION_NORMAL
+            )
+        }.getOrDefault(ExifInterface.ORIENTATION_NORMAL)
+        return rotateForExif(raw, orientation)
     }
 
     private fun calculateInSampleSize(width: Int, height: Int, maxDim: Int): Int {

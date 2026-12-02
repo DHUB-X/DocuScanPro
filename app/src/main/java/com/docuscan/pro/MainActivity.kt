@@ -1,10 +1,8 @@
 package com.docuscan.pro
 
-import android.app.Activity
 import android.os.Bundle
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
-import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
@@ -53,6 +51,7 @@ import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import com.docuscan.pro.ui.screens.AppLockScreen
+import com.docuscan.pro.ui.screens.CropReviewScreen
 import com.docuscan.pro.ui.screens.DocumentDetailScreen
 import com.docuscan.pro.ui.screens.FoldersScreen
 import com.docuscan.pro.ui.screens.HomeScreen
@@ -63,12 +62,11 @@ import com.docuscan.pro.ui.screens.PageMarkupScreen
 import com.docuscan.pro.ui.screens.QrScannerScreen
 import com.docuscan.pro.ui.screens.SettingsScreen
 import com.docuscan.pro.ui.screens.SignatureScreen
+import com.docuscan.pro.ui.screens.SmartCameraScreen
 import com.docuscan.pro.ui.screens.ToolsScreen
 import com.docuscan.pro.ui.theme.DocuScanTheme
 import com.docuscan.pro.ui.viewmodel.MainViewModel
-import com.google.mlkit.vision.documentscanner.GmsDocumentScannerOptions
-import com.google.mlkit.vision.documentscanner.GmsDocumentScanning
-import com.google.mlkit.vision.documentscanner.GmsDocumentScanningResult
+import java.io.File
 
 class MainActivity : FragmentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -100,8 +98,6 @@ private data class BottomNavTab(
 
 @Composable
 private fun DocuScanRootApp(viewModel: MainViewModel) {
-    val context = LocalContext.current
-    val activity = context as? Activity
     val navController = rememberNavController()
     val snackbarHostState = remember { SnackbarHostState() }
 
@@ -111,6 +107,7 @@ private fun DocuScanRootApp(viewModel: MainViewModel) {
     var pendingTargetDocId by remember { mutableStateOf<Long?>(null) }
     var pendingBookMode by remember { mutableStateOf(false) }
     var pendingInstantOcr by remember { mutableStateOf(false) }
+    var pendingCapturedFilePath by remember { mutableStateOf<String?>(null) }
 
     LaunchedEffect(Unit) {
         viewModel.messages.collect { msg ->
@@ -154,35 +151,7 @@ private fun DocuScanRootApp(viewModel: MainViewModel) {
         }
     }
 
-    // Google ML Kit Full Document Scanner Launcher
-    val mlKitScannerLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.StartIntentSenderForResult()
-    ) { result ->
-        if (result.resultCode == Activity.RESULT_OK) {
-            val scanResult = GmsDocumentScanningResult.fromActivityResultIntent(result.data)
-            val uris = scanResult?.pages?.map { it.imageUri }.orEmpty()
-            if (uris.isNotEmpty()) {
-                val targetId = pendingTargetDocId
-                val openOcrAfter = pendingInstantOcr
-                if (pendingBookMode) {
-                    viewModel.createBookSpreadDocument(uris) { newId ->
-                        navController.navigate("document/$newId")
-                    }
-                } else if (targetId != null) {
-                    viewModel.addPagesToDocument(targetId, uris)
-                } else {
-                    viewModel.createDocumentFromUris(uris) { newId ->
-                        if (openOcrAfter) navController.navigate("ocr/$newId/-1")
-                        else navController.navigate("document/$newId")
-                    }
-                }
-            }
-        }
-        pendingTargetDocId = null
-        pendingBookMode = false
-        pendingInstantOcr = false
-    }
-
+    // Launches our custom manual-shutter CameraX scanner -> mandatory CropReviewScreen!
     fun launchSmartDocumentScan(
         targetDocumentId: Long? = null,
         bookMode: Boolean = false,
@@ -191,23 +160,7 @@ private fun DocuScanRootApp(viewModel: MainViewModel) {
         pendingTargetDocId = targetDocumentId
         pendingBookMode = bookMode
         pendingInstantOcr = instantOcr
-        val act = activity ?: return
-        val options = GmsDocumentScannerOptions.Builder()
-            .setGalleryImportAllowed(true)
-            .setPageLimit(50)
-            .setResultFormats(GmsDocumentScannerOptions.RESULT_FORMAT_JPEG)
-            .setScannerMode(GmsDocumentScannerOptions.SCANNER_MODE_FULL)
-            .build()
-
-        GmsDocumentScanning.getClient(options)
-            .getStartScanIntent(act)
-            .addOnSuccessListener { intentSender ->
-                mlKitScannerLauncher.launch(IntentSenderRequest.Builder(intentSender).build())
-            }
-            .addOnFailureListener {
-                viewModel.emitMessage("Pemindai kamera ML Kit tidak tersedia di perangkat ini; membuka galeri.")
-                galleryMultiPicker.launch("image/*")
-            }
+        navController.navigate("camera")
     }
 
     val tabs = remember {
@@ -406,6 +359,75 @@ private fun DocuScanRootApp(viewModel: MainViewModel) {
                         viewModel = viewModel,
                         onBack = { navController.popBackStack() }
                     )
+                }
+
+                composable("camera") {
+                    val label = when {
+                        pendingBookMode -> "Mode Buku (2 Halaman)"
+                        pendingInstantOcr -> "OCR Cepat (Foto ke Teks)"
+                        pendingTargetDocId != null -> "Tambah Halaman"
+                        else -> "Pindai Dokumen"
+                    }
+                    SmartCameraScreen(
+                        modeLabel = label,
+                        onBack = {
+                            pendingTargetDocId = null
+                            pendingBookMode = false
+                            pendingInstantOcr = false
+                            navController.popBackStack()
+                        },
+                        onCapturedFile = { filePath ->
+                            pendingCapturedFilePath = filePath
+                            navController.navigate("crop_review")
+                        },
+                        onPickGallery = {
+                            navController.popBackStack()
+                            galleryMultiPicker.launch("image/*")
+                        }
+                    )
+                }
+
+                composable("crop_review") {
+                    val path = pendingCapturedFilePath
+                    if (path == null) {
+                        LaunchedEffect(Unit) { navController.popBackStack() }
+                    } else {
+                        CropReviewScreen(
+                            imagePath = path,
+                            targetDocumentId = pendingTargetDocId,
+                            bookMode = pendingBookMode,
+                            viewModel = viewModel,
+                            onRetake = {
+                                runCatching { File(path).delete() }
+                                pendingCapturedFilePath = null
+                                navController.popBackStack()
+                            },
+                            onSavedAndScanNext = { docId ->
+                                pendingTargetDocId = docId
+                                pendingCapturedFilePath = null
+                                navController.popBackStack()
+                            },
+                            onSavedAndFinish = { docId ->
+                                val openOcr = pendingInstantOcr
+                                val cameFromDoc = pendingTargetDocId != null
+                                pendingTargetDocId = null
+                                pendingBookMode = false
+                                pendingInstantOcr = false
+                                pendingCapturedFilePath = null
+                                if (openOcr) {
+                                    navController.navigate("ocr/$docId/-1") {
+                                        popUpTo("camera") { inclusive = true }
+                                    }
+                                } else if (cameFromDoc) {
+                                    navController.popBackStack("camera", inclusive = true)
+                                } else {
+                                    navController.navigate("document/$docId") {
+                                        popUpTo("camera") { inclusive = true }
+                                    }
+                                }
+                            }
+                        )
+                    }
                 }
             }
         }

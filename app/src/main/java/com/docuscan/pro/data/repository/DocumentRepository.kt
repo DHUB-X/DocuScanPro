@@ -112,6 +112,8 @@ class DocumentRepository(
         syncDocumentMetadata(documentId)
     }
 
+    suspend fun insertDirectPage(page: PageEntity): Long = docDao.insertPage(page)
+
     suspend fun updatePage(page: PageEntity) {
         docDao.updatePage(page)
         syncDocumentMetadata(page.documentId)

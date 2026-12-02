@@ -208,22 +208,22 @@ object FilterEngine {
             return energy
         }
 
-        // Coarse search: -9° to +9° step 1.0°
+        // Coarse search: -18° to +18° step 1.5°
         var bestAngle = 0f
         var bestScore = scoreAngle(0f)
-        var deg = -9f
-        while (deg <= 9f) {
+        var deg = -18f
+        while (deg <= 18f) {
             val sc = scoreAngle(deg)
             if (sc > bestScore) {
                 bestScore = sc
                 bestAngle = deg
             }
-            deg += 1.0f
+            deg += 1.5f
         }
 
-        // Fine search around bestAngle: ±1.0° step 0.25°
-        var fine = bestAngle - 1.0f
-        val fineEnd = bestAngle + 1.0f
+        // Fine search around bestAngle: ±1.5° step 0.25°
+        var fine = bestAngle - 1.5f
+        val fineEnd = bestAngle + 1.5f
         while (fine <= fineEnd) {
             val sc = scoreAngle(fine)
             if (sc > bestScore) {
