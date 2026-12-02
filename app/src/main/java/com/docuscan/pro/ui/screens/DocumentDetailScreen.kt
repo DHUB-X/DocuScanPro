@@ -27,21 +27,28 @@ import androidx.compose.material.icons.filled.AddPhotoAlternate
 import androidx.compose.material.icons.filled.ArrowDownward
 import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.AutoFixHigh
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Draw
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.Image
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.PictureAsPdf
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.StarBorder
 import androidx.compose.material.icons.filled.TextFields
 import androidx.compose.material.icons.filled.Tune
+import androidx.compose.material.icons.filled.ViewStream
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Checkbox
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
@@ -91,14 +98,17 @@ fun DocumentDetailScreen(
     onAddScanPages: (Long) -> Unit,
     onAddGalleryPages: (Long) -> Unit,
     onEditPage: (Long) -> Unit,
+    onMarkupPage: (Long) -> Unit,
     onSignPage: (Long) -> Unit,
-    onOpenOcr: (Long, Long?) -> Unit
+    onOpenOcr: (Long, Long?) -> Unit,
+    onOpenDocument: (Long) -> Unit
 ) {
     val docWithPages by viewModel.observeDocumentWithPages(documentId).collectAsState(initial = null)
     val settings by viewModel.settings.collectAsState()
 
     var showExportDialog by remember { mutableStateOf(false) }
     var showRenameDialog by remember { mutableStateOf(false) }
+    var showMoreMenu by remember { mutableStateOf(false) }
 
     val doc = docWithPages?.document
     val pages = docWithPages?.orderedPages.orEmpty()
@@ -161,6 +171,57 @@ fun DocumentDetailScreen(
                         }
                         IconButton(onClick = { onOpenOcr(doc.id, null) }) {
                             Icon(Icons.Default.TextFields, contentDescription = "OCR Semua Halaman")
+                        }
+                        Box {
+                            IconButton(onClick = { showMoreMenu = true }) {
+                                Icon(Icons.Default.MoreVert, contentDescription = "Opsi lainnya")
+                            }
+                            DropdownMenu(
+                                expanded = showMoreMenu,
+                                onDismissRequest = { showMoreMenu = false }
+                            ) {
+                                DropdownMenuItem(
+                                    text = { Text("Ubah Judul") },
+                                    leadingIcon = { Icon(Icons.Default.Edit, contentDescription = null) },
+                                    onClick = { showMoreMenu = false; showRenameDialog = true }
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("Bagikan Gambar Panjang") },
+                                    leadingIcon = { Icon(Icons.Default.ViewStream, contentDescription = null) },
+                                    enabled = pages.isNotEmpty(),
+                                    onClick = {
+                                        showMoreMenu = false
+                                        viewModel.exportLongImage(doc.id, saveToGallery = false)
+                                    }
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("Simpan Gambar Panjang ke Galeri") },
+                                    leadingIcon = { Icon(Icons.Default.Download, contentDescription = null) },
+                                    enabled = pages.isNotEmpty(),
+                                    onClick = {
+                                        showMoreMenu = false
+                                        viewModel.exportLongImage(doc.id, saveToGallery = true)
+                                    }
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("Simpan Semua Halaman ke Galeri") },
+                                    leadingIcon = { Icon(Icons.Default.Image, contentDescription = null) },
+                                    enabled = pages.isNotEmpty(),
+                                    onClick = {
+                                        showMoreMenu = false
+                                        viewModel.saveAllPagesToGallery(doc.id)
+                                    }
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("Buat Kolase A4 (2-in-1 / 4-in-1)") },
+                                    leadingIcon = { Icon(Icons.Default.GridView, contentDescription = null) },
+                                    enabled = pages.size >= 2,
+                                    onClick = {
+                                        showMoreMenu = false
+                                        viewModel.createCollageFromDocument(doc.id, onOpenDocument)
+                                    }
+                                )
+                            }
                         }
                     }
                 }
@@ -229,6 +290,7 @@ fun DocumentDetailScreen(
                         onMoveDown = { viewModel.movePage(documentId, index, index + 1) },
                         onRotate = { viewModel.quickRotatePage(page) },
                         onEdit = { onEditPage(page.id) },
+                        onMarkup = { onMarkupPage(page.id) },
                         onSign = { onSignPage(page.id) },
                         onOcr = { onOpenOcr(documentId, page.id) },
                         onShareImage = { viewModel.sharePageAsImage(page) },
@@ -271,6 +333,10 @@ fun DocumentDetailScreen(
             defaultPageSize = settings.defaultPageSize,
             defaultQuality = settings.defaultQuality,
             onDismiss = { showExportDialog = false },
+            onSaveToDownloads = { config ->
+                showExportDialog = false
+                viewModel.saveDocumentPdfToDownloads(documentId, config)
+            },
             onExport = { config, shareNow ->
                 showExportDialog = false
                 viewModel.exportDocumentToPdf(documentId, config, shareNow)
@@ -288,6 +354,7 @@ private fun PagePreviewCard(
     onMoveDown: () -> Unit,
     onRotate: () -> Unit,
     onEdit: () -> Unit,
+    onMarkup: () -> Unit,
     onSign: () -> Unit,
     onOcr: () -> Unit,
     onShareImage: () -> Unit,
@@ -379,14 +446,15 @@ private fun PagePreviewCard(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 6.dp, vertical = 8.dp),
+                    .padding(horizontal = 4.dp, vertical = 8.dp),
                 horizontalArrangement = Arrangement.SpaceEvenly
             ) {
-                PageToolButton(Icons.Default.Tune, "Filter/Crop", onEdit)
+                PageToolButton(Icons.Default.Tune, "Filter", onEdit)
+                PageToolButton(Icons.Default.AutoFixHigh, "Hapus/Cap", onMarkup)
                 PageToolButton(Icons.AutoMirrored.Filled.RotateRight, "Putar", onRotate)
-                PageToolButton(Icons.Default.Draw, "Tanda Tangan", onSign)
+                PageToolButton(Icons.Default.Draw, "TTD", onSign)
                 PageToolButton(Icons.Default.TextFields, "OCR", onOcr)
-                PageToolButton(Icons.Default.Image, "Bagikan JPG", onShareImage)
+                PageToolButton(Icons.Default.Image, "JPG", onShareImage)
             }
         }
     }
@@ -416,6 +484,7 @@ fun PdfExportOptionsDialog(
     defaultPageSize: PdfPageSize,
     defaultQuality: ExportQuality,
     onDismiss: () -> Unit,
+    onSaveToDownloads: (PdfExportConfig) -> Unit,
     onExport: (PdfExportConfig, Boolean) -> Unit
 ) {
     var pageSize by remember { mutableStateOf(defaultPageSize) }
@@ -499,40 +568,24 @@ fun PdfExportOptionsDialog(
             }
         },
         confirmButton = {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                TextButton(
-                    onClick = {
-                        onExport(
-                            PdfExportConfig(
-                                pageSize = pageSize,
-                                quality = quality,
-                                watermarkText = watermark.trim(),
-                                watermarkOpacity = watermarkOpacity,
-                                password = password.trim(),
-                                addPageNumbers = addPageNumbers
-                            ),
-                            false
-                        )
-                    }
-                ) { Text("Buka") }
-
-                Button(
-                    onClick = {
-                        onExport(
-                            PdfExportConfig(
-                                pageSize = pageSize,
-                                quality = quality,
-                                watermarkText = watermark.trim(),
-                                watermarkOpacity = watermarkOpacity,
-                                password = password.trim(),
-                                addPageNumbers = addPageNumbers
-                            ),
-                            true
-                        )
-                    }
-                ) {
+            val builtConfig = PdfExportConfig(
+                pageSize = pageSize,
+                quality = quality,
+                watermarkText = watermark.trim(),
+                watermarkOpacity = watermarkOpacity,
+                password = password.trim(),
+                addPageNumbers = addPageNumbers
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                TextButton(onClick = { onSaveToDownloads(builtConfig) }) {
+                    Text("Simpan")
+                }
+                TextButton(onClick = { onExport(builtConfig, false) }) {
+                    Text("Buka")
+                }
+                Button(onClick = { onExport(builtConfig, true) }) {
                     Icon(Icons.Default.Share, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(Modifier.width(6.dp))
+                    Spacer(Modifier.width(4.dp))
                     Text("Bagikan")
                 }
             }

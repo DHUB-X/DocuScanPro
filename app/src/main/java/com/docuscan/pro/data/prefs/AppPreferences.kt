@@ -32,6 +32,7 @@ data class UserSettings(
     val pinCode: String = "",
     val defaultPageSize: PdfPageSize = PdfPageSize.A4,
     val defaultQuality: ExportQuality = ExportQuality.HIGH,
+    val defaultScanFilter: String = "ULTRA_CLEAR",
     val gridViewEnabled: Boolean = false
 )
 
@@ -42,6 +43,7 @@ class AppPreferences(private val context: Context) {
         val PIN_CODE = stringPreferencesKey("pin_code")
         val DEFAULT_PAGE_SIZE = stringPreferencesKey("default_page_size")
         val DEFAULT_QUALITY = stringPreferencesKey("default_quality")
+        val DEFAULT_SCAN_FILTER = stringPreferencesKey("default_scan_filter")
         val GRID_VIEW_ENABLED = booleanPreferencesKey("grid_view_enabled")
     }
 
@@ -55,8 +57,13 @@ class AppPreferences(private val context: Context) {
                 .getOrDefault(PdfPageSize.A4),
             defaultQuality = runCatching { ExportQuality.valueOf(prefs[Keys.DEFAULT_QUALITY] ?: "HIGH") }
                 .getOrDefault(ExportQuality.HIGH),
+            defaultScanFilter = prefs[Keys.DEFAULT_SCAN_FILTER] ?: "ULTRA_CLEAR",
             gridViewEnabled = prefs[Keys.GRID_VIEW_ENABLED] ?: false
         )
+    }
+
+    suspend fun setDefaultScanFilter(filterName: String) {
+        context.dataStore.edit { it[Keys.DEFAULT_SCAN_FILTER] = filterName }
     }
 
     suspend fun setThemeMode(mode: ThemeMode) {

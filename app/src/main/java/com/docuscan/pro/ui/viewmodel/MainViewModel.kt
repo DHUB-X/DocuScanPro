@@ -108,11 +108,27 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         uris: List<Uri>,
         title: String? = null,
         folderId: Long? = null,
+        autoEnhance: Boolean = true,
         onCreated: (Long) -> Unit = {}
     ) {
         if (uris.isEmpty()) return
-        runBusy("Menyimpan ${uris.size} halaman...") {
+        runBusy("Menyimpan & menjernihkan ${uris.size} halaman...") {
             val id = repo.createDocumentFromUris(uris, title, folderId)
+            val defaultFilter = runCatching { ScanFilter.valueOf(settings.value.defaultScanFilter) }
+                .getOrDefault(ScanFilter.ULTRA_CLEAR)
+            if (autoEnhance && defaultFilter != ScanFilter.ORIGINAL) {
+                val pages = repo.getDocumentWithPages(id)?.orderedPages.orEmpty()
+                withContext(Dispatchers.Default) {
+                    pages.forEach { p ->
+                        val src = storage.decodeBitmapFromFile(p.originalImagePath, 1680) ?: return@forEach
+                        val processed = FilterEngine.applyFilterAndAdjustments(src, defaultFilter)
+                        src.recycle()
+                        storage.saveBitmapToFile(processed, File(p.processedImagePath), Bitmap.CompressFormat.JPEG, 90)
+                        processed.recycle()
+                        repo.updatePage(p.copy(filterType = defaultFilter.name))
+                    }
+                }
+            }
             _messages.emit("Dokumen tersimpan (${uris.size} halaman)")
             onCreated(id)
         }
@@ -362,6 +378,122 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             _messages.emit("Mode Buku selesai (${splitBitmaps.size} halaman dengan Jernih Ultra)")
             onCreated(docId)
         }
+    }
+
+    fun applyMarkupToPage(page: PageEntity, markedBitmap: Bitmap, onDone: () -> Unit = {}) {
+        runBusy("Menyimpan anotasi halaman...") {
+            withContext(Dispatchers.IO) {
+                storage.saveBitmapToFile(markedBitmap, File(page.processedImagePath), Bitmap.CompressFormat.JPEG, 92)
+                storage.saveBitmapToFile(markedBitmap, File(page.originalImagePath), Bitmap.CompressFormat.JPEG, 92)
+                markedBitmap.recycle()
+                repo.updatePage(page)
+            }
+            _messages.emit("Anotasi halaman tersimpan")
+            onDone()
+        }
+    }
+
+    fun exportLongImage(documentId: Long, saveToGallery: Boolean = false) {
+        runBusy("Menggabungkan menjadi Gambar Panjang...") {
+            val docWithPages = repo.getDocumentWithPages(documentId)
+                ?: throw IllegalArgumentException("Dokumen tidak ditemukan")
+            val bitmaps = withContext(Dispatchers.IO) {
+                docWithPages.orderedPages.mapNotNull { storage.decodeBitmapFromFile(it.processedImagePath, 1200) }
+            }
+            val stitched = withContext(Dispatchers.Default) {
+                FilterEngine.stitchLongImage(bitmaps, 1080)
+            }
+            bitmaps.forEach { it.recycle() }
+            val outFile = storage.createExportFile("${docWithPages.document.title}_Long", "jpg")
+            storage.saveBitmapToFile(stitched, outFile, Bitmap.CompressFormat.JPEG, 90)
+            stitched.recycle()
+            if (saveToGallery) {
+                storage.saveImageToPublicGallery(outFile, outFile.nameWithoutExtension)
+                _messages.emit("Gambar Panjang disimpan ke Galeri (Pictures/DocuScanPro)")
+            } else {
+                _messages.emit("Gambar Panjang siap dibagikan")
+                storage.shareFile(outFile, "image/jpeg", "Bagikan Gambar Panjang")
+            }
+        }
+    }
+
+    fun createCollageFromDocument(documentId: Long, onCreated: (Long) -> Unit) {
+        runBusy("Menyusun Kolase Halaman A4...") {
+            val docWithPages = repo.getDocumentWithPages(documentId)
+                ?: throw IllegalArgumentException("Dokumen tidak ditemukan")
+            val bitmaps = withContext(Dispatchers.IO) {
+                docWithPages.orderedPages.take(4)
+                    .mapNotNull { storage.decodeBitmapFromFile(it.processedImagePath, 1200) }
+            }
+            val collage = withContext(Dispatchers.Default) {
+                FilterEngine.composeCollageSheet(bitmaps)
+            }
+            bitmaps.forEach { it.recycle() }
+            val title = "Kolase ${docWithPages.document.title}"
+            val newId = repo.createDocumentFromBitmaps(listOf(collage), title)
+            collage.recycle()
+            _messages.emit("Kolase A4 berhasil dibuat")
+            onCreated(newId)
+        }
+    }
+
+    fun saveAllPagesToGallery(documentId: Long) {
+        runBusy("Menyimpan halaman ke Galeri...") {
+            val docWithPages = repo.getDocumentWithPages(documentId)
+                ?: throw IllegalArgumentException("Dokumen tidak ditemukan")
+            docWithPages.orderedPages.forEachIndexed { idx, page ->
+                val name = "${docWithPages.document.title.replace(Regex("[^a-zA-Z0-9_-]"), "_")}_hal_${idx + 1}"
+                storage.saveImageToPublicGallery(File(page.processedImagePath), name)
+            }
+            _messages.emit("${docWithPages.orderedPages.size} halaman disimpan ke Galeri (Pictures/DocuScanPro)")
+        }
+    }
+
+    fun saveDocumentPdfToDownloads(documentId: Long, config: PdfExportConfig) {
+        runBusy("Menyimpan PDF ke folder Downloads...") {
+            val docWithPages = repo.getDocumentWithPages(documentId)
+                ?: throw IllegalArgumentException("Dokumen tidak ditemukan")
+            val paths = docWithPages.orderedPages.map { it.processedImagePath }
+            val outFile = storage.createExportFile(docWithPages.document.title, "pdf")
+            PdfEngine.createPdfFromImages(paths, outFile, config)
+            storage.savePdfToPublicDownloads(outFile, outFile.nameWithoutExtension)
+            val sizeKb = (outFile.length() / 1024).coerceAtLeast(1)
+            _messages.emit("PDF tersimpan di Downloads/DocuScanPro (${sizeKb} KB)")
+        }
+    }
+
+    fun unlockExternalPdf(uri: Uri, password: String) {
+        runBusy("Membuka kunci PDF...") {
+            val tmp = storage.copyUriToTempFile(uri, "pdf")
+            try {
+                val outFile = storage.createExportFile("Unlocked_PDF", "pdf")
+                PdfEngine.unlockPdf(tmp, password, outFile)
+                _messages.emit("Password PDF berhasil dihapus")
+                storage.shareFile(outFile, "application/pdf", "Bagikan PDF Tanpa Password")
+            } finally {
+                tmp.delete()
+            }
+        }
+    }
+
+    fun createPassportPhotoSheet(uri: Uri, ratioW: Float, ratioH: Float, onCreated: (Long) -> Unit) {
+        runBusy("Menyusun Lembar Pasfoto ${ratioW.toInt()}×${ratioH.toInt()}...") {
+            val src = withContext(Dispatchers.IO) { storage.decodeNormalizedBitmapFromUri(uri, 1680) }
+                ?: throw IllegalArgumentException("Gagal membuka foto")
+            val sheet = withContext(Dispatchers.Default) {
+                FilterEngine.createPassportPhoto(src, ratioW, ratioH)
+            }
+            src.recycle()
+            val title = "Pasfoto ${ratioW.toInt()}x${ratioH.toInt()} ${SimpleDateFormat("dd MMM HH:mm", Locale.getDefault()).format(Date())}"
+            val docId = repo.createDocumentFromBitmaps(listOf(sheet), title)
+            sheet.recycle()
+            _messages.emit("Lembar Pasfoto siap cetak dibuat")
+            onCreated(docId)
+        }
+    }
+
+    fun setDefaultScanFilter(filterName: String) {
+        viewModelScope.launch { prefs.setDefaultScanFilter(filterName) }
     }
 
     fun exportCleanVectorPdf(title: String, text: String) {

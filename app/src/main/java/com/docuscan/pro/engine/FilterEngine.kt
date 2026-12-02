@@ -23,6 +23,7 @@ enum class ScanFilter(val label: String) {
     ORIGINAL("Asli"),
     ULTRA_CLEAR("Jernih Ultra"),
     HD_PRINT("Teks HD (Cetak)"),
+    ERASE_HANDWRITING("Hapus Coretan"),
     SHADOW_REMOVE("Hapus Bayangan"),
     VIVID_COLOR("Warna Tajam"),
     LIGHTEN("Cerahkan"),
@@ -63,6 +64,7 @@ object FilterEngine {
         when (filter) {
             ScanFilter.ULTRA_CLEAR -> applyUltraClearFast(working)
             ScanFilter.HD_PRINT -> applyHdPrintReconstruction(working)
+            ScanFilter.ERASE_HANDWRITING -> applyEraseHandwritingFast(working)
             ScanFilter.SHADOW_REMOVE -> applyShadowRemovalFast(working)
             ScanFilter.BW_DOCS -> applyAdaptiveBinarizationFast(working)
             else -> Unit
@@ -683,6 +685,148 @@ object FilterEngine {
             }
         }
         bitmap.setPixels(pixels, 0, w, 0, 0, w, h)
+    }
+
+    /**
+     * Clean-room "Hapus Coretan" (Erase Colored Handwriting & Highlighters):
+     * Normalizes lighting first, then detects colored pen/highlighter strokes (blue, red, green,
+     * yellow, pink) via chromaticity and replaces them cleanly with pure white paper while keeping
+     * dark neutral printed text crisp and readable.
+     */
+    private fun applyEraseHandwritingFast(bitmap: Bitmap) {
+        applyUltraClearFast(bitmap)
+        val w = bitmap.width
+        val h = bitmap.height
+        val pixels = IntArray(w * h)
+        bitmap.getPixels(pixels, 0, w, 0, 0, w, h)
+
+        for (i in pixels.indices) {
+            val p = pixels[i]
+            val r = (p ushr 16) and 0xFF
+            val g = (p ushr 8) and 0xFF
+            val b = p and 0xFF
+            val maxC = max(r, max(g, b))
+            val minC = min(r, min(g, b))
+            val chroma = maxC - minC
+            val luma = (r * 77 + g * 150 + b * 29) ushr 8
+
+            // Colored handwriting (blue/red/green ink) or bright highlighter -> erase to white paper
+            val isColoredStroke = (chroma >= 26 && luma > 42) || (chroma >= 18 && luma > 135)
+            if (isColoredStroke || luma > 205) {
+                pixels[i] = -0x1
+            } else {
+                // Keep crisp neutral black printed text
+                val v = ((luma - 22) * 255 / 170).coerceIn(10, 255)
+                pixels[i] = if (v > 225) -0x1 else (0xFF shl 24) or (v shl 16) or (v shl 8) or v
+            }
+        }
+        bitmap.setPixels(pixels, 0, w, 0, 0, w, h)
+    }
+
+    /**
+     * Stitches multiple pages vertically into one crisp Long Image (great for WhatsApp sharing).
+     */
+    fun stitchLongImage(bitmaps: List<Bitmap>, targetWidth: Int = 1080): Bitmap {
+        require(bitmaps.isNotEmpty()) { "Tidak ada halaman untuk digabung" }
+        val dividerH = 14
+        val scaledHeights = bitmaps.map { bmp ->
+            (bmp.height.toFloat() * targetWidth / bmp.width.coerceAtLeast(1)).roundToInt().coerceAtLeast(100)
+        }
+        val totalHeight = (scaledHeights.sum() + dividerH * (bitmaps.size - 1)).coerceAtMost(14000)
+        val out = Bitmap.createBitmap(targetWidth, totalHeight, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(out)
+        canvas.drawColor(Color.rgb(226, 232, 240))
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+
+        var y = 0
+        bitmaps.forEachIndexed { idx, bmp ->
+            val h = scaledHeights[idx]
+            if (y + h <= totalHeight) {
+                canvas.drawBitmap(bmp, null, Rect(0, y, targetWidth, y + h), paint)
+            }
+            y += h + dividerH
+        }
+        return out
+    }
+
+    /**
+     * Arranges 2 or 4 pages onto a single A4 collage sheet (2-in-1 or 4-in-1 print layout).
+     */
+    fun composeCollageSheet(bitmaps: List<Bitmap>): Bitmap {
+        require(bitmaps.isNotEmpty()) { "Tidak ada halaman untuk kolase" }
+        val sheetW = 1240
+        val sheetH = 1754
+        val out = Bitmap.createBitmap(sheetW, sheetH, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(out)
+        canvas.drawColor(Color.WHITE)
+
+        val pad = 36f
+        val gap = 24f
+        val slots: List<RectF> = if (bitmaps.size <= 2) {
+            val cellW = sheetW - pad * 2
+            val cellH = (sheetH - pad * 2 - gap) / 2f
+            listOf(
+                RectF(pad, pad, pad + cellW, pad + cellH),
+                RectF(pad, pad + cellH + gap, pad + cellW, pad + cellH * 2 + gap)
+            )
+        } else {
+            val cellW = (sheetW - pad * 2 - gap) / 2f
+            val cellH = (sheetH - pad * 2 - gap) / 2f
+            listOf(
+                RectF(pad, pad, pad + cellW, pad + cellH),
+                RectF(pad + cellW + gap, pad, pad + cellW * 2 + gap, pad + cellH),
+                RectF(pad, pad + cellH + gap, pad + cellW, pad + cellH * 2 + gap),
+                RectF(pad + cellW + gap, pad + cellH + gap, pad + cellW * 2 + gap, pad + cellH * 2 + gap)
+            )
+        }
+
+        bitmaps.take(slots.size).forEachIndexed { i, bmp ->
+            drawBitmapFitCenter(canvas, bmp, slots[i])
+        }
+        return out
+    }
+
+    /**
+     * Crops a portrait image to standard Pasfoto aspect ratio (3x4 or 4x6) and optionally
+     * lays out a printable photo sheet.
+     */
+    fun createPassportPhoto(source: Bitmap, ratioW: Float = 3f, ratioH: Float = 4f): Bitmap {
+        val targetRatio = ratioW / ratioH
+        val srcRatio = source.width.toFloat() / source.height.toFloat()
+        val cropRect = if (srcRatio > targetRatio) {
+            val newW = (source.height * targetRatio).roundToInt()
+            val x = (source.width - newW) / 2
+            Rect(x, 0, x + newW, source.height)
+        } else {
+            val newH = (source.width / targetRatio).roundToInt()
+            val y = ((source.height - newH) / 3).coerceAtLeast(0)
+            Rect(0, y, source.width, (y + newH).coerceAtMost(source.height))
+        }
+
+        val outW = 600
+        val outH = (outW / targetRatio).roundToInt()
+        val single = Bitmap.createBitmap(outW, outH, Bitmap.Config.ARGB_8888)
+        val cSingle = Canvas(single)
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+        cSingle.drawBitmap(source, cropRect, Rect(0, 0, outW, outH), paint)
+
+        // Compose 4 copies cleanly onto one A4 printable photo sheet
+        val sheet = Bitmap.createBitmap(1240, 1754, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(sheet)
+        canvas.drawColor(Color.WHITE)
+        val photoW = 354f // ~3cm at 300dpi or scaled neatly
+        val photoH = photoW / targetRatio
+        val startX = (1240f - (photoW * 2 + 60f)) / 2f
+        val startY = 180f
+        for (row in 0..1) {
+            for (col in 0..1) {
+                val left = startX + col * (photoW + 60f)
+                val top = startY + row * (photoH + 60f)
+                canvas.drawBitmap(single, null, RectF(left, top, left + photoW, top + photoH), paint)
+            }
+        }
+        single.recycle()
+        return sheet
     }
 
     fun splitBookSpread(source: Bitmap, verticalSplit: Boolean = false): List<Bitmap> {

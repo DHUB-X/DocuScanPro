@@ -59,6 +59,7 @@ import com.docuscan.pro.ui.screens.HomeScreen
 import com.docuscan.pro.ui.screens.IdCardScannerScreen
 import com.docuscan.pro.ui.screens.OcrResultScreen
 import com.docuscan.pro.ui.screens.PageEditorScreen
+import com.docuscan.pro.ui.screens.PageMarkupScreen
 import com.docuscan.pro.ui.screens.QrScannerScreen
 import com.docuscan.pro.ui.screens.SettingsScreen
 import com.docuscan.pro.ui.screens.SignatureScreen
@@ -109,6 +110,7 @@ private fun DocuScanRootApp(viewModel: MainViewModel) {
 
     var pendingTargetDocId by remember { mutableStateOf<Long?>(null) }
     var pendingBookMode by remember { mutableStateOf(false) }
+    var pendingInstantOcr by remember { mutableStateOf(false) }
 
     LaunchedEffect(Unit) {
         viewModel.messages.collect { msg ->
@@ -122,6 +124,7 @@ private fun DocuScanRootApp(viewModel: MainViewModel) {
     ) { uris ->
         if (uris.isNotEmpty()) {
             val targetId = pendingTargetDocId
+            val openOcrAfter = pendingInstantOcr
             if (pendingBookMode) {
                 viewModel.createBookSpreadDocument(uris) { newId ->
                     navController.navigate("document/$newId")
@@ -130,12 +133,14 @@ private fun DocuScanRootApp(viewModel: MainViewModel) {
                 viewModel.addPagesToDocument(targetId, uris)
             } else {
                 viewModel.createDocumentFromUris(uris) { newId ->
-                    navController.navigate("document/$newId")
+                    if (openOcrAfter) navController.navigate("ocr/$newId/-1")
+                    else navController.navigate("document/$newId")
                 }
             }
         }
         pendingTargetDocId = null
         pendingBookMode = false
+        pendingInstantOcr = false
     }
 
     // PDF Import picker
@@ -158,6 +163,7 @@ private fun DocuScanRootApp(viewModel: MainViewModel) {
             val uris = scanResult?.pages?.map { it.imageUri }.orEmpty()
             if (uris.isNotEmpty()) {
                 val targetId = pendingTargetDocId
+                val openOcrAfter = pendingInstantOcr
                 if (pendingBookMode) {
                     viewModel.createBookSpreadDocument(uris) { newId ->
                         navController.navigate("document/$newId")
@@ -166,18 +172,25 @@ private fun DocuScanRootApp(viewModel: MainViewModel) {
                     viewModel.addPagesToDocument(targetId, uris)
                 } else {
                     viewModel.createDocumentFromUris(uris) { newId ->
-                        navController.navigate("document/$newId")
+                        if (openOcrAfter) navController.navigate("ocr/$newId/-1")
+                        else navController.navigate("document/$newId")
                     }
                 }
             }
         }
         pendingTargetDocId = null
         pendingBookMode = false
+        pendingInstantOcr = false
     }
 
-    fun launchSmartDocumentScan(targetDocumentId: Long? = null, bookMode: Boolean = false) {
+    fun launchSmartDocumentScan(
+        targetDocumentId: Long? = null,
+        bookMode: Boolean = false,
+        instantOcr: Boolean = false
+    ) {
         pendingTargetDocId = targetDocumentId
         pendingBookMode = bookMode
+        pendingInstantOcr = instantOcr
         val act = activity ?: return
         val options = GmsDocumentScannerOptions.Builder()
             .setGalleryImportAllowed(true)
@@ -274,15 +287,18 @@ private fun DocuScanRootApp(viewModel: MainViewModel) {
                         viewModel = viewModel,
                         onStartScan = { launchSmartDocumentScan(null, bookMode = false) },
                         onStartBookScan = { launchSmartDocumentScan(null, bookMode = true) },
+                        onStartInstantOcr = { launchSmartDocumentScan(null, bookMode = false, instantOcr = true) },
                         onImportImages = {
                             pendingTargetDocId = null
                             pendingBookMode = false
+                            pendingInstantOcr = false
                             galleryMultiPicker.launch("image/*")
                         },
                         onImportPdf = { pdfImportPicker.launch(arrayOf("application/pdf")) },
                         onOpenIdCard = { navController.navigate("idcard") },
                         onOpenSignatures = { navController.navigate("signature/-1") },
-                        onOpenQr = { navController.navigate("qr") }
+                        onOpenQr = { navController.navigate("qr") },
+                        onOpenDocument = { id -> navController.navigate("document/$id") }
                     )
                 }
 
@@ -312,10 +328,24 @@ private fun DocuScanRootApp(viewModel: MainViewModel) {
                             galleryMultiPicker.launch("image/*")
                         },
                         onEditPage = { pageId -> navController.navigate("editor/$pageId") },
+                        onMarkupPage = { pageId -> navController.navigate("markup/$pageId") },
                         onSignPage = { pageId -> navController.navigate("signature/$pageId") },
                         onOpenOcr = { id, pageId ->
                             navController.navigate("ocr/$id/${pageId ?: -1L}")
-                        }
+                        },
+                        onOpenDocument = { newId -> navController.navigate("document/$newId") }
+                    )
+                }
+
+                composable(
+                    route = "markup/{pageId}",
+                    arguments = listOf(navArgument("pageId") { type = NavType.LongType })
+                ) { entry ->
+                    val pageId = entry.arguments?.getLong("pageId") ?: return@composable
+                    PageMarkupScreen(
+                        pageId = pageId,
+                        viewModel = viewModel,
+                        onBack = { navController.popBackStack() }
                     )
                 }
 

@@ -32,9 +32,12 @@ import androidx.compose.material.icons.filled.DocumentScanner
 import androidx.compose.material.icons.filled.Draw
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.LockOpen
 import androidx.compose.material.icons.filled.MergeType
+import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.PictureAsPdf
 import androidx.compose.material.icons.filled.QrCodeScanner
+import androidx.compose.material.icons.filled.TextFields
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -75,16 +78,20 @@ fun ToolsScreen(
     viewModel: MainViewModel,
     onStartScan: () -> Unit,
     onStartBookScan: () -> Unit,
+    onStartInstantOcr: () -> Unit,
     onImportImages: () -> Unit,
     onImportPdf: () -> Unit,
     onOpenIdCard: () -> Unit,
     onOpenSignatures: () -> Unit,
-    onOpenQr: () -> Unit
+    onOpenQr: () -> Unit,
+    onOpenDocument: (Long) -> Unit
 ) {
     var pendingSplitUri by remember { mutableStateOf<Uri?>(null) }
     var pendingLockUri by remember { mutableStateOf<Uri?>(null) }
+    var pendingUnlockUri by remember { mutableStateOf<Uri?>(null) }
     var pendingWatermarkUri by remember { mutableStateOf<Uri?>(null) }
     var pendingCompressUri by remember { mutableStateOf<Uri?>(null) }
+    var pendingPassportUri by remember { mutableStateOf<Uri?>(null) }
 
     val mergePicker = rememberLauncherForActivityResult(
         ActivityResultContracts.OpenMultipleDocuments()
@@ -112,6 +119,14 @@ fun ToolsScreen(
         if (uri != null) pendingCompressUri = uri
     }
 
+    val unlockPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) pendingUnlockUri = uri
+    }
+
+    val passportPicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+        if (uri != null) pendingPassportUri = uri
+    }
+
     val pdfToWordPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) viewModel.convertPdfToWord(uri)
     }
@@ -119,17 +134,21 @@ fun ToolsScreen(
     val scanTools = remember {
         listOf(
             ToolTile("Pindai Pintar", "Auto-crop & Jernih Ultra", Icons.Default.DocumentScanner, Color(0xFF0D9488), onStartScan),
+            ToolTile("OCR Cepat", "Foto langsung jadi teks", Icons.Default.TextFields, Color(0xFF0891B2), onStartInstantOcr),
             ToolTile("Mode Buku 2-Hal", "Belah otomatis + Jernih Ultra", Icons.Default.AutoStories, Color(0xFF059669), onStartBookScan),
             ToolTile("Scan KTP / ID", "2 sisi jadi 1 A4", Icons.Default.Badge, Color(0xFF0284C7), onOpenIdCard),
+            ToolTile("Pasfoto 3×4 / 4×6", "4 lembar siap cetak", Icons.Default.Person, Color(0xFF4F46E5)) {
+                passportPicker.launch("image/*")
+            },
             ToolTile("Foto ke PDF", "Pilih dari galeri", Icons.Default.Image, Color(0xFF7C3AED), onImportImages),
             ToolTile("Tanda Tangan", "e-Sign & stempel", Icons.Default.Draw, Color(0xFF10B981), onOpenSignatures),
-            ToolTile("Scan QR/Barcode", "Deteksi & riwayat", Icons.Default.QrCodeScanner, Color(0xFFD97706), onOpenQr),
-            ToolTile("Import PDF", "Edit halaman PDF", Icons.Default.PictureAsPdf, Color(0xFFDC2626), onImportPdf)
+            ToolTile("Scan QR/Barcode", "Deteksi & riwayat", Icons.Default.QrCodeScanner, Color(0xFFD97706), onOpenQr)
         )
     }
 
     val pdfTools = remember {
         listOf(
+            ToolTile("Import PDF", "Edit halaman PDF", Icons.Default.PictureAsPdf, Color(0xFFDC2626), onImportPdf),
             ToolTile("Gabung PDF", "Merge banyak PDF", Icons.Default.MergeType, Color(0xFF2563EB)) {
                 mergePicker.launch(arrayOf("application/pdf"))
             },
@@ -141,6 +160,9 @@ fun ToolsScreen(
             },
             ToolTile("Kunci PDF", "Password AES-128", Icons.Default.Lock, Color(0xFFBE123C)) {
                 lockPicker.launch(arrayOf("application/pdf"))
+            },
+            ToolTile("Buka Kunci PDF", "Hapus password PDF", Icons.Default.LockOpen, Color(0xFF16A34A)) {
+                unlockPicker.launch(arrayOf("application/pdf"))
             },
             ToolTile("Watermark PDF", "Cap teks diagonal", Icons.Default.BrandingWatermark, Color(0xFF0F766E)) {
                 watermarkPicker.launch(arrayOf("application/pdf"))
@@ -287,6 +309,78 @@ fun ToolsScreen(
             },
             dismissButton = {
                 TextButton(onClick = { pendingWatermarkUri = null }) { Text("Batal") }
+            }
+        )
+    }
+
+    // Unlock PDF Dialog
+    pendingUnlockUri?.let { uri ->
+        var password by remember { mutableStateOf("") }
+        AlertDialog(
+            onDismissRequest = { pendingUnlockUri = null },
+            title = { Text("Buka Kunci PDF") },
+            text = {
+                OutlinedTextField(
+                    value = password,
+                    onValueChange = { password = it },
+                    label = { Text("Password PDF saat ini") },
+                    visualTransformation = PasswordVisualTransformation(),
+                    singleLine = true
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = password.isNotBlank(),
+                    onClick = {
+                        viewModel.unlockExternalPdf(uri, password.trim())
+                        pendingUnlockUri = null
+                    }
+                ) { Text("Hapus Password") }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingUnlockUri = null }) { Text("Batal") }
+            }
+        )
+    }
+
+    // Passport Photo Ratio Dialog
+    pendingPassportUri?.let { uri ->
+        AlertDialog(
+            onDismissRequest = { pendingPassportUri = null },
+            title = { Text("Pilih Ukuran Pasfoto") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilterChip(
+                        selected = false,
+                        onClick = {
+                            viewModel.createPassportPhotoSheet(uri, 3f, 4f, onOpenDocument)
+                            pendingPassportUri = null
+                        },
+                        label = { Text("Pasfoto 3 × 4 (4 lembar di A4)") },
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    FilterChip(
+                        selected = false,
+                        onClick = {
+                            viewModel.createPassportPhotoSheet(uri, 4f, 6f, onOpenDocument)
+                            pendingPassportUri = null
+                        },
+                        label = { Text("Pasfoto 4 × 6 (4 lembar di A4)") },
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    FilterChip(
+                        selected = false,
+                        onClick = {
+                            viewModel.createPassportPhotoSheet(uri, 2f, 3f, onOpenDocument)
+                            pendingPassportUri = null
+                        },
+                        label = { Text("Pasfoto 2 × 3 (4 lembar di A4)") },
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { pendingPassportUri = null }) { Text("Batal") }
             }
         )
     }

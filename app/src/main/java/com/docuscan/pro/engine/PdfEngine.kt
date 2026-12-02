@@ -162,6 +162,19 @@ object PdfEngine {
         outputFile
     }
 
+    suspend fun unlockPdf(
+        inputFile: File,
+        password: String,
+        outputFile: File
+    ): File = withContext(Dispatchers.IO) {
+        outputFile.parentFile?.mkdirs()
+        PDDocument.load(inputFile, password).use { doc ->
+            doc.isAllSecurityToBeRemoved = true
+            doc.save(outputFile)
+        }
+        outputFile
+    }
+
     suspend fun addWatermarkToPdf(
         inputFile: File,
         watermarkText: String,

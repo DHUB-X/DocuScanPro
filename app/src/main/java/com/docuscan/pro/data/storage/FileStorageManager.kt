@@ -1,11 +1,15 @@
 package com.docuscan.pro.data.storage
 
+import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Matrix
 import android.net.Uri
+import android.os.Build
+import android.os.Environment
+import android.provider.MediaStore
 import androidx.core.content.FileProvider
 import androidx.exifinterface.media.ExifInterface
 import kotlinx.coroutines.Dispatchers
@@ -175,6 +179,54 @@ class FileStorageManager(private val context: Context) {
         runCatching { context.startActivity(intent) }
             .onFailure { shareFile(file, mimeType, "Buka dengan aplikasi") }
     }
+
+    suspend fun saveImageToPublicGallery(sourceFile: File, displayName: String): Boolean =
+        withContext(Dispatchers.IO) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                val values = ContentValues().apply {
+                    put(MediaStore.Images.Media.DISPLAY_NAME, "$displayName.jpg")
+                    put(MediaStore.Images.Media.MIME_TYPE, "image/jpeg")
+                    put(MediaStore.Images.Media.RELATIVE_PATH, "${Environment.DIRECTORY_PICTURES}/DocuScanPro")
+                }
+                val uri = context.contentResolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values)
+                    ?: return@withContext false
+                context.contentResolver.openOutputStream(uri)?.use { out ->
+                    sourceFile.inputStream().use { it.copyTo(out) }
+                }
+                true
+            } else {
+                val dir = File(
+                    Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_PICTURES),
+                    "DocuScanPro"
+                ).apply { mkdirs() }
+                sourceFile.copyTo(File(dir, "$displayName.jpg"), overwrite = true)
+                true
+            }
+        }
+
+    suspend fun savePdfToPublicDownloads(sourceFile: File, displayName: String): Boolean =
+        withContext(Dispatchers.IO) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                val values = ContentValues().apply {
+                    put(MediaStore.Downloads.DISPLAY_NAME, "$displayName.pdf")
+                    put(MediaStore.Downloads.MIME_TYPE, "application/pdf")
+                    put(MediaStore.Downloads.RELATIVE_PATH, "${Environment.DIRECTORY_DOWNLOADS}/DocuScanPro")
+                }
+                val uri = context.contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
+                    ?: return@withContext false
+                context.contentResolver.openOutputStream(uri)?.use { out ->
+                    sourceFile.inputStream().use { it.copyTo(out) }
+                }
+                true
+            } else {
+                val dir = File(
+                    Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS),
+                    "DocuScanPro"
+                ).apply { mkdirs() }
+                sourceFile.copyTo(File(dir, "$displayName.pdf"), overwrite = true)
+                true
+            }
+        }
 
     fun deleteDocumentFiles(documentId: Long) {
         File(documentsDir, "doc_$documentId").deleteRecursively()

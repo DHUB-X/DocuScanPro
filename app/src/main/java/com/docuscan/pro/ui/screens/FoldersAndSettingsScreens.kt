@@ -72,6 +72,7 @@ import androidx.fragment.app.FragmentActivity
 import com.docuscan.pro.data.prefs.ExportQuality
 import com.docuscan.pro.data.prefs.PdfPageSize
 import com.docuscan.pro.data.prefs.ThemeMode
+import com.docuscan.pro.engine.ScanFilter
 import com.docuscan.pro.ui.viewmodel.MainViewModel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -331,7 +332,7 @@ fun SettingsScreen(viewModel: MainViewModel) {
             ) {
                 Text("Pengaturan", style = MaterialTheme.typography.titleLarge)
                 Text(
-                    "DocuScan Pro v1.0.0 — 100% Lokal, Tanpa Iklan, Tanpa Langganan",
+                    "DocuScan Pro v1.2.0 — 100% Lokal, Tanpa Iklan, Tanpa Langganan",
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -361,6 +362,33 @@ fun SettingsScreen(viewModel: MainViewModel) {
                                     )
                                 }
                             )
+                        }
+                    }
+                }
+            }
+
+            // Default Auto-Filter on Scan
+            Card(shape = RoundedCornerShape(16.dp)) {
+                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text("Filter Otomatis Saat Scan", style = MaterialTheme.typography.titleMedium)
+                    val choices = listOf(
+                        ScanFilter.ULTRA_CLEAR,
+                        ScanFilter.HD_PRINT,
+                        ScanFilter.ORIGINAL,
+                        ScanFilter.ERASE_HANDWRITING
+                    )
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        choices.chunked(2).forEach { row ->
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                row.forEach { f ->
+                                    FilterChip(
+                                        selected = settings.defaultScanFilter == f.name,
+                                        onClick = { viewModel.setDefaultScanFilter(f.name) },
+                                        label = { Text(f.label) },
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                }
+                            }
                         }
                     }
                 }
