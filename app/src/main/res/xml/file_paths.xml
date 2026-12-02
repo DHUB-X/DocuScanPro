@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<paths>
+    <files-path name="scanned_docs" path="documents/" />
+    <files-path name="exported_files" path="exports/" />
+    <files-path name="signatures" path="signatures/" />
+    <cache-path name="temp_cache" path="." />
+</paths>
